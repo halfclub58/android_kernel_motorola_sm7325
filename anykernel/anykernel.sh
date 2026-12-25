@@ -1,6 +1,6 @@
 ### AnyKernel3 Ramdisk Mod Script
 ## osm0sis @ xda-developers
-## tundra (Motorola Edge 30 Fusion): LineageOS 24.0 + BakaSU + SUSFS v2.4.0 + NH + uvc-new
+## tundra (Motorola Edge 30 Fusion): LineageOS 24.0 + BakaSU + SUSFS v2.4.0 + NH
 
 ### AnyKernel setup
 # global properties

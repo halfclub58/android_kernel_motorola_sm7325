@@ -232,7 +232,10 @@ for req in \
   'CONFIG_ZD1211RW=y' \
   'CONFIG_CFG80211_WEXT=y' \
   'CONFIG_USB_CONFIGFS_F_UVC=y' \
-  'CONFIG_VIDEOBUF2_DMA_SG=y' \
+  'CONFIG_USB_F_UVC=y' \
+  'CONFIG_USB_G_WEBCAM=m' \
+  'CONFIG_MEDIA_SUPPORT=y' \
+  'CONFIG_VIDEO_DEV=y' \
   'CONFIG_USB_CONFIGFS_F_HID=y' \
   'CONFIG_SYSVIPC=y'
 do
@@ -241,7 +244,7 @@ do
     exit 1
   fi
 done
-for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_USB_G_WEBCAM=y CONFIG_USB_G_WEBCAM=m CONFIG_QCA_CLD_WLAN=m; do
+for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_QCA_CLD_WLAN=m; do
   if grep -qxF "$forbid" "$OUT_DIR/.config"; then
     echo "ERROR: Forbidden config enabled: $forbid"
     exit 1
@@ -249,10 +252,6 @@ for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_USB_G
 done
 if ! grep -qxF 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y' "$KERNEL_DIR/drivers/staging/qcacld-3.0/configs/default_defconfig"; then
   echo "ERROR: qcacld CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y missing in default_defconfig"
-  exit 1
-fi
-if ! grep -qxF 'obj-$(CONFIG_USB_F_UVC)		+= uvc-new/' "$KERNEL_DIR/drivers/usb/gadget/function/Makefile"; then
-  echo "ERROR: drivers/usb/gadget/function/Makefile does not route CONFIG_USB_F_UVC to uvc-new/"
   exit 1
 fi
 echo "Config assertions passed."
@@ -414,7 +413,7 @@ echo "=== Sample modules.dep (vendor_boot ramdisk) ==="
 head -n 5 "$AK_RAMDISK_MOD_DIR/modules.dep"
 
 # Verify vermagic on explicit sample modules (avoid find | head Broken pipe)
-for SAMPLE_KO in "$AK_RAMDISK_MOD_DIR/msm_drm.ko" "$AK_MOD_DIR/rbs_fod_mmi.ko" "$AK_RAMDISK_MOD_DIR/exfat.ko"; do
+for SAMPLE_KO in "$AK_RAMDISK_MOD_DIR/msm_drm.ko" "$AK_MOD_DIR/rbs_fod_mmi.ko" "$AK_MOD_DIR/g_webcam.ko"; do
   [ -f "$SAMPLE_KO" ] || continue
   VERMAGIC="$(modinfo -F vermagic "$SAMPLE_KO")"
   echo "Sample vermagic ($(basename "$SAMPLE_KO")): $VERMAGIC"
@@ -465,8 +464,8 @@ if grep -qx "wlan" "$AK_META_DIR/modules.load" || grep -qE '/wlan\.ko(:| |$)' "$
 fi
 echo "Built-in wlan absence check passed."
 
-if [ "$TOTAL_KO" -ne 103 ]; then
-  echo "ERROR: Expected 103 vendor modules (wlan & g_webcam removed), got $TOTAL_KO"
+if [ "$TOTAL_KO" -ne 104 ]; then
+  echo "ERROR: Expected 104 vendor modules (only wlan.ko built-in; g_webcam.ko kept as =m), got $TOTAL_KO"
   exit 1
 fi
 if [ "$UNIQUE_LOAD" -ne 97 ]; then

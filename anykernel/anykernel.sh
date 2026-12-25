@@ -51,32 +51,44 @@ else
   VENDOR_ROOT=/vendor;
 fi;
 
-VENDOR_DEV="";
-VENDOR_DEV_BASE="";
-VENDOR_SYSFS="";
-ui_print "- Pre-flight check on $VENDOR_ROOT...";
+# Dynamically resolve active /vendor block device and dm-X sysfs name
+vendor_blk="$(awk -v r="$VENDOR_ROOT" '$2 == r { print $1; exit }' /proc/mounts 2>/dev/null)";
+if [ -z "$vendor_blk" ]; then
+  slot_suffix="$(getprop ro.boot.slot_suffix 2>/dev/null)";
+  if [ -n "$slot_suffix" ] && [ -e "/dev/block/mapper/vendor${slot_suffix}" ]; then
+    vendor_blk="/dev/block/mapper/vendor${slot_suffix}";
+  elif [ -e "/dev/block/mapper/vendor" ]; then
+    vendor_blk="/dev/block/mapper/vendor";
+  fi;
+fi;
+vendor_real="";
+dm_name="";
+vendor_sysfs="";
+if [ -n "$vendor_blk" ]; then
+  vendor_real="$(readlink -f "$vendor_blk" 2>/dev/null)";
+  [ -z "$vendor_real" ] && vendor_real="$vendor_blk";
+  dm_name="$(basename "$vendor_real")";
+  vendor_sysfs="/sys/fs/ext4/$dm_name/reserved_clusters";
+fi;
+
+ui_print "- Pre-flight probe on $VENDOR_ROOT...";
 if [ -d "$VENDOR_ROOT" ]; then
-  df -k "$VENDOR_ROOT" 2>/dev/null | while IFS= read -r line; do
+  df -Pk "$VENDOR_ROOT" 2>/dev/null | while IFS= read -r line; do
     ui_print "  $line";
   done;
-  VENDOR_DEV="$(awk -v m="$VENDOR_ROOT" '$2 == m { print $1; exit }' /proc/mounts 2>/dev/null)";
-  if [ -n "$VENDOR_DEV" ]; then
-    VENDOR_REAL="$(readlink -f "$VENDOR_DEV" 2>/dev/null)";
-    [ -z "$VENDOR_REAL" ] && VENDOR_REAL="$VENDOR_DEV";
-    VENDOR_DEV_BASE="$(basename "$VENDOR_REAL")";
-    VENDOR_SYSFS="/sys/fs/ext4/$VENDOR_DEV_BASE/reserved_clusters";
-    VENDOR_RO="$(blockdev --getro "$VENDOR_DEV" 2>/dev/null || echo unknown)";
-    if [ -r "$VENDOR_SYSFS" ]; then
-      VENDOR_RES="$(cat "$VENDOR_SYSFS" 2>/dev/null || echo unknown)";
-    else
-      VENDOR_RES="n/a";
-    fi;
-    ui_print "  dev=$VENDOR_DEV ($VENDOR_DEV_BASE) ro=$VENDOR_RO reserved_clusters=$VENDOR_RES";
-  else
-    ui_print "  WARN: $VENDOR_ROOT not found in /proc/mounts";
-  fi;
 else
   ui_print "  WARN: $VENDOR_ROOT directory not present";
+fi;
+if [ -n "$vendor_blk" ]; then
+  vendor_ro="$(blockdev --getro "$vendor_blk" 2>&1)";
+  if [ -r "$vendor_sysfs" ]; then
+    vendor_res="$(cat "$vendor_sysfs" 2>&1)";
+  else
+    vendor_res="n/a";
+  fi;
+  ui_print "  blk=$vendor_blk real=$vendor_real dm=$dm_name ro=$vendor_ro reserved_clusters=$vendor_res";
+else
+  ui_print "  WARN: Could not resolve /vendor block device";
 fi;
 
 # 1. boot: flash uncompressed Image only (NO dtbo.img, NO replacement dtb)
@@ -122,41 +134,67 @@ done;
 write_boot;
 ## end vendor_boot install
 
-# 3. Best-effort in-place sync of /vendor/lib/modules metadata ONLY
+# 3. Safe in-place sync of $VENDOR_ROOT/lib/modules metadata ONLY
 #    (do.modules=0 so we never overwrite 105 .ko files on tight journal-less
-#    ext4 /vendor; stock modules.blocklist stays untouched).
-#    Never abort after boot/vendor_boot have already been flashed.
-if [ ! -d "$VENDOR_ROOT/lib/modules" ]; then
-  ui_print "- WARN: Missing $VENDOR_ROOT/lib/modules; skipping metadata sync.";
-else
-  ui_print "- Syncing metadata in $VENDOR_ROOT/lib/modules (in-place, non-fatal)...";
-  VENDOR_RW=0;
-  VENDOR_OK=1;
-  if [ -d /dev/block/mapper ]; then
-    for slot in "" _a _b; do
-      blockdev --setrw "/dev/block/mapper/vendor$slot" 2>/dev/null;
-    done;
-  fi;
-  if [ -n "$VENDOR_DEV" ]; then
-    blockdev --setrw "$VENDOR_DEV" 2>/dev/null;
-  fi;
-  if [ ! -d /postinstall/tmp ] && [ -n "$VENDOR_DEV" ]; then
-    if mount -o rw,remount -t auto "$VENDOR_ROOT" 2>/dev/null; then
-      VENDOR_RW=1;
-    else
-      ui_print "  WARN: Failed to remount $VENDOR_ROOT rw; skipping metadata sync.";
-      VENDOR_OK=0;
-    fi;
-  fi;
+#    877M ext4 /vendor; stock modules.blocklist stays untouched).
+#    Non-fatal: never abort after boot/vendor_boot have already been flashed.
+ui_print "- Syncing metadata in $VENDOR_ROOT/lib/modules (in-place, non-fatal)...";
+VENDOR_REMOUNTED_RW=0;
+VENDOR_WE_MOUNTED=0;
+VENDOR_READY=0;
 
-  if [ "$VENDOR_OK" = 1 ]; then
+if [ -n "$vendor_blk" ]; then
+  setrw_out="$(blockdev --setrw "$vendor_blk" 2>&1)";
+  setrw_rc=$?;
+  [ "$setrw_rc" -ne 0 ] && ui_print "- WARNING: blockdev --setrw $vendor_blk rc=$setrw_rc: $setrw_out";
+  if [ "$vendor_real" != "$vendor_blk" ] && [ -n "$vendor_real" ]; then
+    setrw_out="$(blockdev --setrw "$vendor_real" 2>&1)";
+    setrw_rc=$?;
+    [ "$setrw_rc" -ne 0 ] && ui_print "- WARNING: blockdev --setrw $vendor_real rc=$setrw_rc: $setrw_out";
+  fi;
+fi;
+
+if awk -v r="$VENDOR_ROOT" '$2 == r { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+  if mount -o rw,remount "$VENDOR_ROOT" 2>&1 | while IFS= read -r line; do ui_print "  mount: $line"; done; then
+    :
+  fi;
+  VENDOR_OPTS="$(awk -v r="$VENDOR_ROOT" '$2 == r { print $4; exit }' /proc/mounts 2>/dev/null)";
+  case ",$VENDOR_OPTS," in
+    *,rw,*)
+      VENDOR_REMOUNTED_RW=1;
+      VENDOR_READY=1;
+      ;;
+    *)
+      ui_print "- WARNING: $VENDOR_ROOT is not rw after remount (opts=$VENDOR_OPTS); skipping metadata sync.";
+      ;;
+  esac;
+elif [ -n "$vendor_blk" ]; then
+  mkdir -p "$VENDOR_ROOT" 2>/dev/null;
+  if mount -o rw "$vendor_blk" "$VENDOR_ROOT" 2>&1 | while IFS= read -r line; do ui_print "  mount: $line"; done; then
+    :
+  fi;
+  if awk -v r="$VENDOR_ROOT" '$2 == r { found=1 } END { exit !found }' /proc/mounts 2>/dev/null; then
+    VENDOR_WE_MOUNTED=1;
+    VENDOR_READY=1;
+  else
+    ui_print "- WARNING: Failed to mount $vendor_blk at $VENDOR_ROOT rw; skipping metadata sync.";
+  fi;
+else
+  ui_print "- WARNING: $VENDOR_ROOT is unmounted and no vendor block device found; skipping metadata sync.";
+fi;
+
+if [ "$VENDOR_READY" = 1 ]; then
+  if [ ! -d "$VENDOR_ROOT/lib/modules" ]; then
+    ui_print "- WARNING: Missing $VENDOR_ROOT/lib/modules; skipping metadata sync.";
+  else
     ORIG_RESERVED="";
-    if [ -n "$VENDOR_SYSFS" ] && [ -w "$VENDOR_SYSFS" ]; then
-      ORIG_RESERVED="$(cat "$VENDOR_SYSFS" 2>/dev/null)";
+    if [ -n "$vendor_sysfs" ] && [ -e "$vendor_sysfs" ]; then
+      ORIG_RESERVED="$(cat "$vendor_sysfs" 2>/dev/null)";
       if [ -n "$ORIG_RESERVED" ] && [ "$ORIG_RESERVED" != "0" ]; then
-        if echo 0 > "$VENDOR_SYSFS" 2>/dev/null; then
-          ui_print "  Temporarily lowered reserved_clusters ($ORIG_RESERVED -> 0)";
+        if echo 0 > "$vendor_sysfs" 2>/dev/null; then
+          ui_print "  Temporarily set $vendor_sysfs: $ORIG_RESERVED -> 0";
         else
+          ui_print "- WARNING: Could not write 0 to $vendor_sysfs (was $ORIG_RESERVED)";
           ORIG_RESERVED="";
         fi;
       else
@@ -167,41 +205,49 @@ else
     for meta in modules.alias modules.dep modules.softdep modules.load; do
       src="$AKHOME/vendor_modules_meta/$meta";
       target="$VENDOR_ROOT/lib/modules/$meta";
-      src_size="$(wc -c < "$src" 2>/dev/null)";
-      [ -z "$src_size" ] && src_size=0;
-      free_kb="$(df -k "$VENDOR_ROOT" 2>/dev/null | awk 'NR==2 { print $4 }')";
-      case "$free_kb" in
-        ''|*[!0-9]*) free_bytes=0 ;;
-        *) free_bytes=$((free_kb * 1024)) ;;
+      if [ ! -f "$target" ]; then
+        ui_print "- WARNING: $target does not exist (skipping to consume zero extra inodes).";
+        continue;
+      fi;
+
+      src_bytes="$(wc -c < "$src" 2>/dev/null)";
+      [ -z "$src_bytes" ] && src_bytes=0;
+      src_kb=$(((src_bytes + 1023) / 1024));
+
+      dst_bytes="$(wc -c < "$target" 2>/dev/null)";
+      [ -z "$dst_bytes" ] && dst_bytes=0;
+      dst_kb=$(((dst_bytes + 1023) / 1024));
+
+      avail_kb="$(df -Pk "$VENDOR_ROOT" 2>/dev/null | awk 'NR==2 { print $4 }')";
+      case "$avail_kb" in
+        ''|*[!0-9]*) avail_kb=0 ;;
       esac;
 
-      if [ -f "$target" ]; then
-        dst_size="$(wc -c < "$target" 2>/dev/null)";
-        [ -z "$dst_size" ] && dst_size=0;
-        delta=$((src_size - dst_size));
-        if [ "$delta" -le 0 ] || [ $((delta + 65536)) -le "$free_bytes" ]; then
-          if cat "$src" > "$target" 2>/dev/null; then
-            chown 0:0 "$target";
-            chmod 644 "$target";
-            ui_print "  Updated $meta in-place (${dst_size}B -> ${src_size}B)";
-          else
-            ui_print "  WARN: In-place write failed for $meta (skipping, non-fatal)";
-          fi;
+      budget_kb=$((avail_kb + dst_kb));
+      need_kb=$((src_kb + 64));
+      if [ "$budget_kb" -gt "$need_kb" ]; then
+        if cat "$src" > "$target" 2>/dev/null; then
+          ui_print "  Updated $meta in-place (${dst_bytes}B -> ${src_bytes}B, avail=${avail_kb}KB)";
         else
-          ui_print "  WARN: Insufficient space for $meta (need +${delta}B, free ${free_bytes}B; skipping)";
+          ui_print "- WARNING: In-place write failed for $meta (skipping, non-fatal).";
         fi;
       else
-        ui_print "  WARN: $target does not exist (skipping to avoid creating new inode on tight /vendor)";
+        ui_print "- WARNING: Insufficient space for $meta (avail=${avail_kb}KB + dst=${dst_kb}KB <= src=${src_kb}KB + 64KB; skipping).";
       fi;
     done;
 
-    if [ -n "$ORIG_RESERVED" ] && [ -w "$VENDOR_SYSFS" ]; then
-      echo "$ORIG_RESERVED" > "$VENDOR_SYSFS" 2>/dev/null;
-      ui_print "  Restored reserved_clusters -> $ORIG_RESERVED";
+    sync;
+    if [ -n "$ORIG_RESERVED" ] && [ -e "$vendor_sysfs" ]; then
+      echo "$ORIG_RESERVED" > "$vendor_sysfs" 2>/dev/null && \
+        ui_print "  Restored $vendor_sysfs -> $ORIG_RESERVED";
     fi;
   fi;
+fi;
 
-  if [ "$VENDOR_RW" = 1 ]; then
-    mount -o ro,remount -t auto "$VENDOR_ROOT" 2>/dev/null;
-  fi;
+if [ "$VENDOR_WE_MOUNTED" = 1 ]; then
+  sync;
+  umount "$VENDOR_ROOT" 2>/dev/null || ui_print "- WARNING: Failed to unmount $VENDOR_ROOT cleanly.";
+elif [ "$VENDOR_REMOUNTED_RW" = 1 ]; then
+  sync;
+  mount -o ro,remount "$VENDOR_ROOT" 2>/dev/null || ui_print "- WARNING: Failed to remount $VENDOR_ROOT ro cleanly.";
 fi;

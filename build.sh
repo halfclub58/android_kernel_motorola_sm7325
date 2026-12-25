@@ -367,6 +367,10 @@ if echo "$ZIP_LIST" | grep -qE "(^|/)modules\.blocklist$"; then
 fi
 echo "Zero modules.blocklist check passed."
 
+if [ "$TOTAL_KO" -ne 105 ]; then
+  echo "ERROR: Expected 105 vendor modules, got $TOTAL_KO"
+  exit 1
+fi
 if [ "$UNIQUE_LOAD" -ne 97 ]; then
   echo "ERROR: Expected 97 unique entries in modules.load, got $UNIQUE_LOAD"
   exit 1
@@ -375,6 +379,10 @@ if [ "$UNIQUE_RECO" -ne 17 ] || [ "$RAMDISK_KO" -ne 17 ]; then
   echo "ERROR: Expected 17 recovery modules, got list=$UNIQUE_RECO ko=$RAMDISK_KO"
   exit 1
 fi
+
+echo "=== preinit/runner.elf check ==="
+ls -la "$OUT_DIR/drivers/kernelsu/preinit/runner.elf" "$BAKASU_DIR/kernel/preinit/runner.elf" 2>/dev/null || \
+  find "$OUT_DIR/drivers/kernelsu" -maxdepth 3 -name '*runner*' 2>/dev/null || echo "runner.elf not found"
 
 echo "Image size: $(stat -c%s "$IMAGE_PATH") bytes ($(du -h "$IMAGE_PATH" | cut -f1))"
 echo "Flashable zip ready: $ZIP_PATH"

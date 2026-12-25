@@ -1,9 +1,9 @@
-name: Build Tundra Kernel (Bootfix v2)
+name: Build Tundra Kernel (BakaSU + SUSFS v1)
 
 on:
   push:
     branches:
-      - lineage-24.0-bootfix-v2
+      - lineage-24.0-bakasu-susfs-v1
   workflow_dispatch:
 
 concurrency:
@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison build-essential ccache cpio curl \
+            bc bison build-essential cpio curl \
             device-tree-compiler flex gcc-aarch64-linux-gnu \
             git kmod libelf-dev libssl-dev \
             lld llvm python3 tar unzip xz-utils zip zstd
@@ -33,18 +33,7 @@ jobs:
           path: toolchains
           key: tundra-toolchains-aosp-clang-r596125
 
-      - name: Cache ccache
-        uses: actions/cache@v4
-        with:
-          path: ~/.ccache
-          key: tundra-ccache-${{ github.ref_name }}-${{ github.sha }}
-          restore-keys: |
-            tundra-ccache-${{ github.ref_name }}-
-            tundra-ccache-
-
       - name: Run build.sh
-        env:
-          CCACHE_DIR: ~/.ccache
         run: |
           chmod +x build.sh
           ./build.sh
@@ -52,17 +41,19 @@ jobs:
       - name: Upload flashable zip artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tundra-los24-bootfix-v2-zip
-          path: out/tundra-los24-bootfix-v2-*.zip
+          name: tundra-los24-bakasu-susfs-v1-zip
+          path: out/tundra-los24-bakasu-susfs-v1-*.zip
           if-no-files-found: error
 
       - name: Upload diagnostic bundle
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tundra-los24-bootfix-v2-diagnostics
+          name: tundra-los24-bakasu-susfs-v1-diagnostics
+          include-hidden-files: true
           path: |
             out/.config
+            out/effective.config
             out/Module.symvers
             out/build.log
             out/depmod_vendor.stderr

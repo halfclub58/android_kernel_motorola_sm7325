@@ -162,3 +162,5 @@ Android.bp
 /out/
 /toolchains/
 /AnyKernel3/
+/drivers/kernelsu
+/BakaSU/

@@ -11,8 +11,47 @@ CLANG_DIR="$TOOLCHAIN_DIR/$CLANG_VERSION"
 CLANG_URL="${CLANG_URL:-https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/mirror-goog-main-prebuilts/${CLANG_VERSION}.tar.gz}"
 AK3_DIR="$KERNEL_DIR/AnyKernel3"
 
+BAKASU_REPO="https://github.com/Baka-SU/BakaSU.git"
+BAKASU_SHA="4ccbfff022d30158990098e915066f10dc273534"
+BAKASU_DIR="$KERNEL_DIR/BakaSU"
+
 export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-halfclub58}"
 export KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-github-actions}"
+
+echo "=== 0. BakaSU Setup (pinned ${BAKASU_SHA}) ==="
+if [ ! -d "$BAKASU_DIR/.git" ]; then
+  rm -rf "$BAKASU_DIR"
+  git clone --branch main "$BAKASU_REPO" "$BAKASU_DIR"
+fi
+if [ -f "$BAKASU_DIR/.git/shallow" ]; then
+  git -C "$BAKASU_DIR" fetch --unshallow
+fi
+git -C "$BAKASU_DIR" fetch origin --tags
+git -C "$BAKASU_DIR" checkout --detach "$BAKASU_SHA"
+
+ACTUAL_BAKASU_SHA="$(git -C "$BAKASU_DIR" rev-parse HEAD)"
+if [ "$ACTUAL_BAKASU_SHA" != "$BAKASU_SHA" ]; then
+  echo "ERROR: BakaSU HEAD ($ACTUAL_BAKASU_SHA) != pinned SHA ($BAKASU_SHA)"
+  exit 1
+fi
+ln -sfn ../BakaSU/kernel "$KERNEL_DIR/drivers/kernelsu"
+
+BAKASU_COUNT="$(git -C "$BAKASU_DIR" rev-list --count HEAD)"
+BAKASU_VERSION="$((30000 + BAKASU_COUNT + 700))"
+BAKASU_TAG="$(git -C "$BAKASU_DIR" describe --abbrev=0 --tags 2>/dev/null || echo v1.0.0)"
+KSU_UAPI_VER="$(grep -E 'KERNEL_SU_UAPI_VERSION\s*=' "$BAKASU_DIR/kernel/include/uapi/supercall.h" | head -n 1 || true)"
+SUSFS_VER="$(grep -E '^#define SUSFS_VERSION' "$KERNEL_DIR/include/linux/susfs.h" | head -n 1 || true)"
+echo "BakaSU HEAD: $ACTUAL_BAKASU_SHA"
+echo "BakaSU tag: $BAKASU_TAG | commit count: $BAKASU_COUNT | KSU_VERSION: $BAKASU_VERSION"
+echo "BakaSU UAPI: ${KSU_UAPI_VER:-unknown}"
+echo "SUSFS version: ${SUSFS_VER:-unknown}"
+
+if [ -n "$(git status --porcelain)" ]; then
+  echo "ERROR: Kernel git tree is dirty before build!"
+  git status --short
+  exit 1
+fi
+echo "Kernel git tree is clean."
 
 echo "=== 1. Toolchain Setup (AOSP ${CLANG_VERSION}) ==="
 mkdir -p "$TOOLCHAIN_DIR"
@@ -50,7 +89,7 @@ MAKE_ARGS=(
   "DTC_EXT=$(command -v dtc)"
 )
 
-echo "=== 2. Generating Defconfig (exact kernel.mk merge order) ==="
+echo "=== 2. Generating Defconfig (exact kernel.mk merge order + BakaSU/SUSFS) ==="
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR"
 
@@ -74,6 +113,16 @@ make "${MAKE_ARGS[@]}" olddefconfig
 )
 make "${MAKE_ARGS[@]}" olddefconfig
 
+# 4) Fragment 3: vendor/lineage_tundra_bakasu_susfs.config -> olddefconfig
+(
+  cd "$OUT_DIR"
+  "$KERNEL_DIR/scripts/kconfig/merge_config.sh" -m -O "$OUT_DIR" "$OUT_DIR/.config" \
+    "$KERNEL_DIR/arch/arm64/configs/vendor/lineage_tundra_bakasu_susfs.config"
+)
+make "${MAKE_ARGS[@]}" olddefconfig
+
+cp -f "$OUT_DIR/.config" "$OUT_DIR/effective.config"
+
 echo "=== Effective Config Summary ==="
 for sym in \
   CONFIG_LOCALVERSION \
@@ -89,10 +138,32 @@ for sym in \
   CONFIG_RBS_FOD_MMI \
   CONFIG_QCA_CLD_WLAN \
   CONFIG_PSTORE_RAM \
-  CONFIG_PSTORE_BLK
+  CONFIG_PSTORE_BLK \
+  CONFIG_KSU \
+  CONFIG_KSU_SUSFS \
+  CONFIG_KSU_MANUAL_HOOK \
+  CONFIG_KSU_TRACEPOINT_HOOK \
+  CONFIG_KSU_MULTI_MANAGER_SUPPORT
 do
   grep -E "^(# )?${sym}(=| )" "$OUT_DIR/.config" || echo "${sym}: absent"
 done
+echo "=== Effective CONFIG_KSU_SUSFS* Options ==="
+grep -E '^(# )?CONFIG_KSU_SUSFS' "$OUT_DIR/.config" || true
+
+# Hard config assertions
+for req in CONFIG_KSU=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y; do
+  if ! grep -qx "$req" "$OUT_DIR/.config"; then
+    echo "ERROR: Required config missing: $req"
+    exit 1
+  fi
+done
+for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y; do
+  if grep -qx "$forbid" "$OUT_DIR/.config"; then
+    echo "ERROR: Forbidden config enabled: $forbid"
+    exit 1
+  fi
+done
+echo "Config assertions passed."
 
 echo "=== 3. Building Image + Modules (-j${THREADS}) ==="
 make "${MAKE_ARGS[@]}" -j"$THREADS" Image 2>&1 | tee "$OUT_DIR/build.log"
@@ -120,6 +191,13 @@ IMAGE_VER="$(strings "$IMAGE_PATH" | grep -m1 -E '^Linux version [0-9]+\.[0-9]+'
 echo "Image version string: $IMAGE_VER"
 if ! echo "$IMAGE_VER" | grep -q "Linux version ${KREL} "; then
   echo "ERROR: Image Linux version does not match kernelrelease ($KREL)"
+  exit 1
+fi
+
+if strings "$IMAGE_PATH" | grep -q '/data/adb/ksud'; then
+  echo "BakaSU marker '/data/adb/ksud' found in Image."
+else
+  echo "ERROR: BakaSU marker '/data/adb/ksud' NOT found in Image!"
   exit 1
 fi
 
@@ -152,7 +230,8 @@ AK_RAMDISK_MOD_DIR="$AK3_DIR/vendor_ramdisk_modules"
 rm -rf "$AK3_DIR/modules/system"
 mkdir -p "$AK_MOD_DIR" "$AK_META_DIR" "$AK_RAMDISK_MOD_DIR"
 
-# Copy all built .ko modules into modules/vendor/lib/modules/
+# Copy all built .ko modules into modules/vendor/lib/modules/ (for artifact inspection;
+# do.modules=0 in anykernel.sh keeps stock /vendor/lib/modules/*.ko untouched).
 find "$MOD_DIR" -type f -name '*.ko' -exec cp -f {} "$AK_MOD_DIR/" \;
 
 # Verify zero missing modules against modules.load and modules.load.recovery
@@ -242,8 +321,8 @@ head -n 5 "$AK_META_DIR/modules.dep"
 echo "=== Sample modules.dep (vendor_boot ramdisk) ==="
 head -n 5 "$AK_RAMDISK_MOD_DIR/modules.dep"
 
-# Verify vermagic on sample modules
-for SAMPLE_KO in "$AK_MOD_DIR/qca_cld3_wlan.ko" "$AK_RAMDISK_MOD_DIR/msm_drm.ko" "$(find "$AK_MOD_DIR" -maxdepth 1 -name '*.ko' | head -n 1)"; do
+# Verify vermagic on explicit sample modules (avoid find | head Broken pipe)
+for SAMPLE_KO in "$AK_MOD_DIR/wlan.ko" "$AK_RAMDISK_MOD_DIR/msm_drm.ko" "$AK_MOD_DIR/rbs_fod_mmi.ko"; do
   [ -f "$SAMPLE_KO" ] || continue
   VERMAGIC="$(modinfo -F vermagic "$SAMPLE_KO")"
   echo "Sample vermagic ($(basename "$SAMPLE_KO")): $VERMAGIC"
@@ -255,7 +334,7 @@ done
 
 BUILD_TS="$(date +%Y%m%d-%H%M)"
 SHORT_SHA="$(git rev-parse --short=8 HEAD)"
-ZIP_NAME="tundra-los24-bootfix-v2-${BUILD_TS}-${SHORT_SHA}.zip"
+ZIP_NAME="tundra-los24-bakasu-susfs-v1-${BUILD_TS}-${SHORT_SHA}.zip"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 
 (

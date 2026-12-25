@@ -1,0 +1,70 @@
+name: Build Tundra Kernel (Bootfix v2)
+
+on:
+  push:
+    branches:
+      - lineage-24.0-bootfix-v2
+  workflow_dispatch:
+
+concurrency:
+  group: tundra-build-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache cpio curl \
+            device-tree-compiler flex gcc-aarch64-linux-gnu \
+            git kmod libelf-dev libssl-dev \
+            lld llvm python3 tar unzip xz-utils zip zstd
+
+      - name: Cache toolchains
+        uses: actions/cache@v4
+        with:
+          path: toolchains
+          key: tundra-toolchains-aosp-clang-r596125
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: tundra-ccache-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            tundra-ccache-${{ github.ref_name }}-
+            tundra-ccache-
+
+      - name: Run build.sh
+        env:
+          CCACHE_DIR: ~/.ccache
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Upload flashable zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tundra-los24-bootfix-v2-zip
+          path: out/tundra-los24-bootfix-v2-*.zip
+          if-no-files-found: error
+
+      - name: Upload diagnostic bundle
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tundra-los24-bootfix-v2-diagnostics
+          path: |
+            out/.config
+            out/Module.symvers
+            out/build.log
+            out/depmod_vendor.stderr
+            out/depmod_ramdisk.stderr
+          if-no-files-found: ignore

@@ -26201,7 +26201,32 @@ wlan_hdd_cfg80211_get_channel_mon(struct wiphy *wiphy,
 
 	chandef->center_freq1 = chan_info.ch_cfreq1 ?: chan_info.ch_freq;
 	chandef->center_freq2 = chan_info.ch_cfreq2;
-	chandef->width = chan_info.ch_width;
+	switch (chan_info.ch_width) {
+	case CH_WIDTH_20MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_20;
+		break;
+	case CH_WIDTH_40MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_40;
+		break;
+	case CH_WIDTH_80MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_80;
+		break;
+	case CH_WIDTH_160MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_160;
+		break;
+	case CH_WIDTH_80P80MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_80P80;
+		break;
+	case CH_WIDTH_5MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_5;
+		break;
+	case CH_WIDTH_10MHZ:
+		chandef->width = NL80211_CHAN_WIDTH_10;
+		break;
+	default:
+		chandef->width = NL80211_CHAN_WIDTH_20;
+		break;
+	}
 
 	hdd_debug("monitor freq:%d, ch_width:%d, c_freq1:%d, c_freq2:%d",
 		  chan_info.ch_freq, chandef->width, chandef->center_freq1,

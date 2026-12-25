@@ -1,11 +1,11 @@
 ### AnyKernel3 Ramdisk Mod Script
 ## osm0sis @ xda-developers
-## tundra (Motorola Edge 30 Fusion): LineageOS 24.0 + BakaSU + SUSFS v2.4.0
+## tundra (Motorola Edge 30 Fusion): LineageOS 24.0 + BakaSU + SUSFS v2.4.0 + NH + uvc-new
 
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=tundra-los24-bakasu-susfs-v1
+kernel.string=tundra-los24-bakasu-nh-v1
 do.devicecheck=1
 do.modules=0
 do.systemless=0
@@ -188,20 +188,23 @@ if [ "$VENDOR_READY" = 1 ]; then
     ui_print "- WARNING: Missing $VENDOR_ROOT/lib/modules; skipping metadata sync.";
   else
     ORIG_RESERVED="";
+    RESERVED_OK=1;
     if [ -n "$vendor_sysfs" ] && [ -e "$vendor_sysfs" ]; then
       ORIG_RESERVED="$(cat "$vendor_sysfs" 2>/dev/null)";
       if [ -n "$ORIG_RESERVED" ] && [ "$ORIG_RESERVED" != "0" ]; then
-        if echo 0 > "$vendor_sysfs" 2>/dev/null; then
-          ui_print "  Temporarily set $vendor_sysfs: $ORIG_RESERVED -> 0";
+        if echo 0 > "$vendor_sysfs" 2>/dev/null && [ "$(cat "$vendor_sysfs" 2>/dev/null)" = "0" ]; then
+          ui_print "  Temporarily set $vendor_sysfs: $ORIG_RESERVED -> 0 (verified)";
         else
-          ui_print "- WARNING: Could not write 0 to $vendor_sysfs (was $ORIG_RESERVED)";
+          ui_print "- WARNING: $vendor_sysfs stayed non-zero after write 0 (was $ORIG_RESERVED); skipping metadata sync.";
           ORIG_RESERVED="";
+          RESERVED_OK=0;
         fi;
       else
         ORIG_RESERVED="";
       fi;
     fi;
 
+    if [ "$RESERVED_OK" = 1 ]; then
     for meta in modules.alias modules.dep modules.softdep modules.load; do
       src="$AKHOME/vendor_modules_meta/$meta";
       target="$VENDOR_ROOT/lib/modules/$meta";
@@ -235,6 +238,7 @@ if [ "$VENDOR_READY" = 1 ]; then
         ui_print "- WARNING: Insufficient space for $meta (avail=${avail_kb}KB + dst=${dst_kb}KB <= src=${src_kb}KB + 64KB; skipping).";
       fi;
     done;
+    fi;
 
     sync;
     if [ -n "$ORIG_RESERVED" ] && [ -e "$vendor_sysfs" ]; then

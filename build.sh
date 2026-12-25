@@ -121,6 +121,14 @@ make "${MAKE_ARGS[@]}" olddefconfig
 )
 make "${MAKE_ARGS[@]}" olddefconfig
 
+# 5) Fragment 4: vendor/lineage_tundra_bakasu_nh.config -> olddefconfig
+(
+  cd "$OUT_DIR"
+  "$KERNEL_DIR/scripts/kconfig/merge_config.sh" -m -O "$OUT_DIR" "$OUT_DIR/.config" \
+    "$KERNEL_DIR/arch/arm64/configs/vendor/lineage_tundra_bakasu_nh.config"
+)
+make "${MAKE_ARGS[@]}" olddefconfig
+
 cp -f "$OUT_DIR/.config" "$OUT_DIR/effective.config"
 
 echo "=== Effective Config Summary ==="
@@ -143,7 +151,64 @@ for sym in \
   CONFIG_KSU_SUSFS \
   CONFIG_KSU_MANUAL_HOOK \
   CONFIG_KSU_TRACEPOINT_HOOK \
-  CONFIG_KSU_MULTI_MANAGER_SUPPORT
+  CONFIG_KSU_MULTI_MANAGER_SUPPORT \
+  CONFIG_CFG80211_WEXT \
+  CONFIG_MAC80211_MESH \
+  CONFIG_ATH9K_HTC \
+  CONFIG_CARL9170 \
+  CONFIG_RT2X00 \
+  CONFIG_RT2800USB \
+  CONFIG_RT2800USB_RT55XX \
+  CONFIG_RT2800USB_RT53XX \
+  CONFIG_RT2800USB_RT3573 \
+  CONFIG_RT2800USB_UNKNOWN \
+  CONFIG_MT7601U \
+  CONFIG_RTL8187 \
+  CONFIG_RTL8192CU \
+  CONFIG_RTL8XXXU \
+  CONFIG_RTL8XXXU_UNTESTED \
+  CONFIG_ZD1211RW \
+  CONFIG_USB_CONFIGFS \
+  CONFIG_USB_CONFIGFS_F_UVC \
+  CONFIG_USB_F_UVC \
+  CONFIG_USB_G_WEBCAM \
+  CONFIG_USB_CONFIGFS_F_HID \
+  CONFIG_USB_CONFIGFS_ACM \
+  CONFIG_USB_CONFIGFS_MASS_STORAGE \
+  CONFIG_USB_CONFIGFS_OBEX \
+  CONFIG_USB_CONFIGFS_ECM \
+  CONFIG_USB_CONFIGFS_ECM_SUBSET \
+  CONFIG_USB_CONFIGFS_RNDIS \
+  CONFIG_USB_CONFIGFS_EEM \
+  CONFIG_USB_ACM \
+  CONFIG_USB_SERIAL \
+  CONFIG_USB_SERIAL_CH341 \
+  CONFIG_USB_SERIAL_CP210X \
+  CONFIG_USB_SERIAL_FTDI_SIO \
+  CONFIG_USB_SERIAL_PL2303 \
+  CONFIG_USB_RTL8152 \
+  CONFIG_USB_NET_AX8817X \
+  CONFIG_USB_NET_AX88179_178A \
+  CONFIG_USB_NET_RNDIS_HOST \
+  CONFIG_MEDIA_SUPPORT \
+  CONFIG_VIDEO_DEV \
+  CONFIG_IP_NF_TARGET_TTL \
+  CONFIG_BT_RFCOMM \
+  CONFIG_BT_HIDP \
+  CONFIG_BT_BNEP \
+  CONFIG_BT_BNEP_MC_FILTER \
+  CONFIG_BT_BNEP_PROTO_FILTER \
+  CONFIG_BT_HCIBTUSB \
+  CONFIG_BT_HCIBTUSB_BCM \
+  CONFIG_BT_HCIBTUSB_RTL \
+  CONFIG_BT_HCIUART \
+  CONFIG_BT_HCIUART_H4 \
+  CONFIG_BT_HCIVHCI \
+  CONFIG_CIFS \
+  CONFIG_NFS_FS \
+  CONFIG_TMPFS_POSIX_ACL \
+  CONFIG_NLS_UTF8 \
+  CONFIG_SYSVIPC
 do
   grep -E "^(# )?${sym}(=| )" "$OUT_DIR/.config" || echo "${sym}: absent"
 done
@@ -151,18 +216,39 @@ echo "=== Effective CONFIG_KSU_SUSFS* Options ==="
 grep -E '^(# )?CONFIG_KSU_SUSFS' "$OUT_DIR/.config" || true
 
 # Hard config assertions
-for req in CONFIG_KSU=y CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y; do
-  if ! grep -qx "$req" "$OUT_DIR/.config"; then
+for req in \
+  'CONFIG_KSU=y' \
+  'CONFIG_KSU_SUSFS=y' \
+  'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y' \
+  'CONFIG_LOCALVERSION="-moto-halfclub58"' \
+  'CONFIG_QCA_CLD_WLAN=y' \
+  '# CONFIG_USB_G_WEBCAM is not set' \
+  'CONFIG_ATH9K_HTC=y' \
+  'CONFIG_RT2800USB_RT55XX=y' \
+  'CONFIG_CFG80211_WEXT=y' \
+  'CONFIG_USB_CONFIGFS_F_UVC=y' \
+  'CONFIG_USB_CONFIGFS_F_HID=y' \
+  'CONFIG_SYSVIPC=y'
+do
+  if ! grep -qxF "$req" "$OUT_DIR/.config"; then
     echo "ERROR: Required config missing: $req"
     exit 1
   fi
 done
-for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y; do
-  if grep -qx "$forbid" "$OUT_DIR/.config"; then
+for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_USB_G_WEBCAM=y CONFIG_USB_G_WEBCAM=m CONFIG_QCA_CLD_WLAN=m; do
+  if grep -qxF "$forbid" "$OUT_DIR/.config"; then
     echo "ERROR: Forbidden config enabled: $forbid"
     exit 1
   fi
 done
+if ! grep -qxF 'CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y' "$KERNEL_DIR/drivers/staging/qcacld-3.0/configs/default_defconfig"; then
+  echo "ERROR: qcacld CONFIG_FEATURE_FRAME_INJECTION_SUPPORT := y missing in default_defconfig"
+  exit 1
+fi
+if ! grep -qxF 'obj-$(CONFIG_USB_F_UVC)		+= uvc-new/' "$KERNEL_DIR/drivers/usb/gadget/function/Makefile"; then
+  echo "ERROR: drivers/usb/gadget/function/Makefile does not route CONFIG_USB_F_UVC to uvc-new/"
+  exit 1
+fi
 echo "Config assertions passed."
 
 echo "=== 3. Building Image + Modules (-j${THREADS}) ==="
@@ -322,7 +408,7 @@ echo "=== Sample modules.dep (vendor_boot ramdisk) ==="
 head -n 5 "$AK_RAMDISK_MOD_DIR/modules.dep"
 
 # Verify vermagic on explicit sample modules (avoid find | head Broken pipe)
-for SAMPLE_KO in "$AK_MOD_DIR/wlan.ko" "$AK_RAMDISK_MOD_DIR/msm_drm.ko" "$AK_MOD_DIR/rbs_fod_mmi.ko"; do
+for SAMPLE_KO in "$AK_RAMDISK_MOD_DIR/msm_drm.ko" "$AK_MOD_DIR/rbs_fod_mmi.ko" "$AK_RAMDISK_MOD_DIR/exfat.ko"; do
   [ -f "$SAMPLE_KO" ] || continue
   VERMAGIC="$(modinfo -F vermagic "$SAMPLE_KO")"
   echo "Sample vermagic ($(basename "$SAMPLE_KO")): $VERMAGIC"
@@ -334,7 +420,7 @@ done
 
 BUILD_TS="$(date +%Y%m%d-%H%M)"
 SHORT_SHA="$(git rev-parse --short=8 HEAD)"
-ZIP_NAME="tundra-los24-bakasu-susfs-v1-${BUILD_TS}-${SHORT_SHA}.zip"
+ZIP_NAME="tundra-los24-bakasu-nh-v1-${BUILD_TS}-${SHORT_SHA}.zip"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 
 (
@@ -367,8 +453,14 @@ if echo "$ZIP_LIST" | grep -qE "(^|/)modules\.blocklist$"; then
 fi
 echo "Zero modules.blocklist check passed."
 
-if [ "$TOTAL_KO" -ne 105 ]; then
-  echo "ERROR: Expected 105 vendor modules, got $TOTAL_KO"
+if grep -qx "wlan" "$AK_META_DIR/modules.load" || grep -qE '/wlan\.ko(:| |$)' "$AK_META_DIR/modules.dep"; then
+  echo "ERROR: Built-in wlan unexpectedly appeared in vendor_modules_meta/modules.load or modules.dep!"
+  exit 1
+fi
+echo "Built-in wlan absence check passed."
+
+if [ "$TOTAL_KO" -ne 103 ]; then
+  echo "ERROR: Expected 103 vendor modules (wlan & g_webcam removed), got $TOTAL_KO"
   exit 1
 fi
 if [ "$UNIQUE_LOAD" -ne 97 ]; then
@@ -384,5 +476,15 @@ echo "=== preinit/runner.elf check ==="
 ls -la "$OUT_DIR/drivers/kernelsu/preinit/runner.elf" "$BAKASU_DIR/kernel/preinit/runner.elf" 2>/dev/null || \
   find "$OUT_DIR/drivers/kernelsu" -maxdepth 3 -name '*runner*' 2>/dev/null || echo "runner.elf not found"
 
-echo "Image size: $(stat -c%s "$IMAGE_PATH") bytes ($(du -h "$IMAGE_PATH" | cut -f1))"
+IMAGE_BYTES="$(stat -c%s "$IMAGE_PATH")"
+BOOT_PART_BYTES=100663296
+RAMDISK_BYTES=20034356
+MIN_HEADROOM_BYTES=10485760
+HEADROOM_BYTES=$((BOOT_PART_BYTES - IMAGE_BYTES - RAMDISK_BYTES))
+echo "Image size: $IMAGE_BYTES bytes ($(du -h "$IMAGE_PATH" | cut -f1))"
+echo "Boot partition headroom: $HEADROOM_BYTES bytes (part=$BOOT_PART_BYTES - image=$IMAGE_BYTES - ramdisk=$RAMDISK_BYTES; min=$MIN_HEADROOM_BYTES)"
+if [ "$HEADROOM_BYTES" -lt "$MIN_HEADROOM_BYTES" ]; then
+  echo "ERROR: Insufficient boot partition headroom ($HEADROOM_BYTES < $MIN_HEADROOM_BYTES)!"
+  exit 1
+fi
 echo "Flashable zip ready: $ZIP_PATH"

@@ -237,14 +237,26 @@ for req in \
   'CONFIG_MEDIA_SUPPORT=y' \
   'CONFIG_VIDEO_DEV=y' \
   'CONFIG_USB_CONFIGFS_F_HID=y' \
-  'CONFIG_SYSVIPC=y'
+  'CONFIG_SYSVIPC=y' \
+  'CONFIG_CFI_CLANG=y' \
+  'CONFIG_CFI_CLANG_SHADOW=y' \
+  'CONFIG_PSTORE=y' \
+  'CONFIG_PSTORE_CONSOLE=y' \
+  'CONFIG_PSTORE_PMSG=y' \
+  'CONFIG_PSTORE_RAM=y' \
+  'CONFIG_NLMON=y' \
+  'CONFIG_USB_RTL8150=y' \
+  'CONFIG_USB_NET_AQC111=y' \
+  'CONFIG_USB_NET_CDC_MBIM=y' \
+  'CONFIG_USB_MON=y' \
+  'CONFIG_EXTRA_FIRMWARE=""'
 do
   if ! grep -qxF "$req" "$OUT_DIR/.config"; then
     echo "ERROR: Required config missing: $req"
     exit 1
   fi
 done
-for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_QCA_CLD_WLAN=m CONFIG_MAC80211_MESH=y; do
+for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_QCA_CLD_WLAN=m CONFIG_MAC80211_MESH=y CONFIG_CFI_PERMISSIVE=y CONFIG_PSTORE_FTRACE=y CONFIG_CAN=y CONFIG_CAN=m; do
   if grep -qxF "$forbid" "$OUT_DIR/.config"; then
     echo "ERROR: Forbidden config enabled: $forbid"
     exit 1
@@ -425,7 +437,7 @@ done
 
 BUILD_TS="$(date +%Y%m%d-%H%M)"
 SHORT_SHA="$(git rev-parse --short=8 HEAD)"
-ZIP_NAME="tundra-los24-bakasu-nh-v1-${BUILD_TS}-${SHORT_SHA}.zip"
+ZIP_NAME="tundra-los24-bakasu-nh-v2-${BUILD_TS}-${SHORT_SHA}.zip"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 
 (

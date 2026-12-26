@@ -5,7 +5,7 @@
 ### AnyKernel setup
 # global properties
 properties() { '
-kernel.string=tundra-los24-bakasu-nh-v1
+kernel.string=tundra-los24-bakasu-nh-v2
 do.devicecheck=1
 do.modules=0
 do.systemless=0

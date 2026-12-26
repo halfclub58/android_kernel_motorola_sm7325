@@ -1,142 +1,44 @@
-# How do I submit patches to Android Common Kernels
+# Motorola Edge 30 Fusion (`tundra`) — LineageOS 24.0 Kernel (`bakasu-nh-v3`)
 
-1. BEST: Make all of your changes to upstream Linux. If appropriate, backport to the stable releases.
-   These patches will be merged automatically in the corresponding common kernels. If the patch is already
-   in upstream Linux, post a backport of the patch that conforms to the patch requirements below.
+Custom NetHunter + BakaSU + SUSFS + USB Webcam kernel for Motorola `tundra` (SM7325) on LineageOS 24.0.
 
-2. LESS GOOD: Develop your patches out-of-tree (from an upstream Linux point-of-view). Unless these are
-   fixing an Android-specific bug, these are very unlikely to be accepted unless they have been
-   coordinated with kernel-team@android.com. If you want to proceed, post a patch that conforms to the
-   patch requirements below.
+## Device / Base
 
-# Common Kernel patch requirements
+| Field | Value |
+| :--- | :--- |
+| **Device** | Motorola Edge 30 Fusion (`tundra`, SM7325 / `lahaina`) |
+| **ROM** | LineageOS 24.0 |
+| **Kernel** | `5.4.302-moto-halfclub58-gb86c31ae7af7` |
+| **Compiler** | AOSP `clang-r596125` (`clang 22.0.2`, `LLD 22.0.2`, strict `CONFIG_CFI_CLANG=y`, ThinLTO) |
+| **Root / Stealth** | BakaSU `v1.0.0` (`4ccbfff`) + SUSFS `v2.4.0` |
+| **Module ABI** | `0 / 1,938` vendor-imported `Module.symvers` CRC mismatches vs `nh-v2` / `nh-v3` |
 
-- All patches must conform to the Linux kernel coding standards and pass `script/checkpatch.pl`
-- Patches shall not break gki_defconfig or allmodconfig builds for arm, arm64, x86, x86_64 architectures
-(see  https://source.android.com/setup/build/building-kernels)
-- If the patch is not merged from an upstream branch, the subject must be tagged with the type of patch:
-`UPSTREAM:`, `BACKPORT:`, `FROMGIT:`, `FROMLIST:`, or `ANDROID:`.
-- All patches must have a `Change-Id:` tag (see https://gerrit-review.googlesource.com/Documentation/user-changeid.html)
-- If an Android bug has been assigned, there must be a `Bug:` tag.
-- All patches must have a `Signed-off-by:` tag by the author and the submitter
+## What Is Working & Tested on `v3`
 
-Additional requirements are listed below based on patch type
+- **Wi-Fi & NetHunter:**
+  - Internal `wlan0` (`CONFIG_QCA_CLD_WLAN=y`) and external USB adapters (e.g. `wlan1` / AR9271 `ath9k_htc`, RT5572 `rt2800usb`) with monitor mode and packet injection.
+  - Strict Clang CFI preserved (`# CONFIG_CFI_PERMISSIVE is not set`) with `CONFIG_CFG80211_WEXT=y` and exact `iw_handler` wrappers (`iwconfig`, `airmon-ng`, `airodump-ng`, `aireplay-ng`).
+  - `CONFIG_PSTORE_RAM=y`, `CONFIG_NLMON=y`, `CONFIG_USB_MON=y`, USB-Serial/Ethernet/HID/Mass Storage built in.
+- **Native Android USB Webcam (`DeviceAsWebcam`):**
+  - `uvc-new` (`android16-6.12`) with `vdev_released` / `open_count` / delayed `free_work` lifetime & rebind race fix and defensive `vdev`/`fops` NULL guards in `drivers/media/v4l2-core/v4l2-dev.c`.
+  - Color accuracy fix via optional `webcam-module.zip` (dynamically swaps the 2 `Cb`/`Cr` register bytes `0xa94bae8d` → `0xa94bb68b` in `android::webcam::Encoder::i420ToJpeg` inside `/system/lib64/libjni_deviceAsWebcam.so`), verified at `1280x720` and `1920x1080`.
+  - Zoom (`1.0` / `2.0`) and rotation support (`SCREEN_ORIENTATION_USER`, follows Auto-rotate).
 
-## Requirements for backports from mainline Linux: `UPSTREAM:`, `BACKPORT:`
+## Known Limitations
 
-- If the patch is a cherry-pick from Linux mainline with no changes at all
-    - tag the patch subject with `UPSTREAM:`.
-    - add upstream commit information with a `(cherry-picked from ...)` line
-    - Example:
-        - if the upstream commit message is
-```
-        important patch from upstream
+- **Multi-camera lens switching** (ultrawide/macro) requires an RRO overriding `DeviceAsWebcam`'s empty `physical_camera_mapping.json`.
+- **Flash / torch toggle** is not implemented in AOSP `DeviceAsWebcam`.
+- **Toggling out of UVC mode** can strip `uvc.0` descriptors (`errno:2`), requiring a reboot before starting the next UVC session.
 
-        This is the detailed description of the important patch
+## Clean-Flash Installation Order
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-```
-        - then Joe Smith would upload the patch for the common kernel as
-```
-        UPSTREAM: important patch from upstream
+1. Flash **LineageOS 24.0** for `tundra`.
+2. Flash **`tundra-los24-bakasu-nh-v3-*.zip`** (from the [`v3` release](https://github.com/halfclub58/android_kernel_motorola_sm7325/releases/tag/v3)).
+3. *(Optional)* Flash **`webcam-module.zip`** in BakaSU / KernelSU to enable native USB Webcam + the `libjni_deviceAsWebcam.so` color fix. Disabling or removing the module and rebooting reverts all changes (`vendor.mot.camera.desktop-hal-2-0` and stock `libjni_deviceAsWebcam.so`).
+4. *(Optional)* Run **`nh-fix.sh`** once directly on-device inside the NetHunter terminal or an Android root shell (`su -c 'sh /path/to/nh-fix.sh'`) for NetHunter userspace fixes (`libusb` `--disable-udev` auto-restore for plain `lsusb`, `binderfs --make-rprivate` guard, and `mkusbmon` helper).
 
-        This is the detailed description of the important patch
+## Companion Assets (`v3` Release)
 
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        (cherry-picked from c31e73121f4c1ec41143423ac6ce3ce6dafdcec1)
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-- If the patch requires any changes from the upstream version, tag the patch with `BACKPORT:`
-instead of `UPSTREAM:`.
-    - use the same tags as `UPSTREAM:`
-    - add comments about the changes under the `(cherry-picked from ...)` line
-    - Example:
-```
-        BACKPORT: important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        (cherry-picked from c31e73121f4c1ec41143423ac6ce3ce6dafdcec1)
-        [ Resolved minor conflict in drivers/foo/bar.c ]
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-## Requirements for other backports: `FROMGIT:`, `FROMLIST:`,
-
-- If the patch has been merged into an upstream maintainer tree, but has not yet
-been merged into Linux mainline
-    - tag the patch subject with `FROMGIT:`
-    - add info on where the patch came from as `(cherry picked from commit <sha1> <repo> <branch>)`. This
-must be a stable maintainer branch (not rebased, so don't use `linux-next` for example).
-    - if changes were required, use `BACKPORT: FROMGIT:`
-    - Example:
-        - if the commit message in the maintainer tree is
-```
-        important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-```
-        - then Joe Smith would upload the patch for the common kernel as
-```
-        FROMGIT: important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        (cherry picked from commit 878a2fd9de10b03d11d2f622250285c7e63deace
-         https://git.kernel.org/pub/scm/linux/kernel/git/foo/bar.git test-branch)
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-
-- If the patch has been submitted to LKML, but not accepted into any maintainer tree
-    - tag the patch subject with `FROMLIST:`
-    - add a `Link:` tag with a link to the submittal on lore.kernel.org
-    - if changes were required, use `BACKPORT: FROMLIST:`
-    - Example:
-```
-        FROMLIST: important patch from upstream
-
-        This is the detailed description of the important patch
-
-        Signed-off-by: Fred Jones <fred.jones@foo.org>
-
-        Bug: 135791357
-        Link: https://lore.kernel.org/lkml/20190619171517.GA17557@someone.com/
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-## Requirements for Android-specific patches: `ANDROID:`
-
-- If the patch is fixing a bug to Android-specific code
-    - tag the patch subject with `ANDROID:`
-    - add a `Fixes:` tag that cites the patch with the bug
-    - Example:
-```
-        ANDROID: fix android-specific bug in foobar.c
-
-        This is the detailed description of the important fix
-
-        Fixes: 1234abcd2468 ("foobar: add cool feature")
-        Change-Id: I4caaaa566ea080fa148c5e768bb1a0b6f7201c01
-        Signed-off-by: Joe Smith <joe.smith@foo.org>
-```
-
-- If the patch is a new feature
-    - tag the patch subject with `ANDROID:`
-    - add a `Bug:` tag with the Android bug (required for android-specific features)
-
+- `tundra-los24-bakasu-nh-v3-20261226-2038-b86c31ae.zip` — Flashable AnyKernel3 kernel zip (`do.modules=0`, preserves stock `dtb` and `modules.blocklist`).
+- `webcam-module.zip` — Standalone reversible BakaSU/KernelSU module (`id=webcam_module`). Contains **no** NetHunter files and writes nothing outside `/data/adb/modules/webcam_module/`.
+- `nh-fix.sh` — Standalone idempotent NetHunter userspace fix script (replaces `apply-nh-fixes.sh` + `run.bat`; runs on-device, no PC needed).

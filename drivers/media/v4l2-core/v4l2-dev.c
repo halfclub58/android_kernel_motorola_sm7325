@@ -307,10 +307,11 @@ static ssize_t v4l2_read(struct file *filp, char __user *buf,
 	struct video_device *vdev = video_devdata(filp);
 	int ret = -ENODEV;
 
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops)
+		return -ENODEV;
 	if (!vdev->fops->read)
 		return -EINVAL;
-	if (video_is_registered(vdev))
-		ret = vdev->fops->read(filp, buf, sz, off);
+	ret = vdev->fops->read(filp, buf, sz, off);
 	if ((vdev->dev_debug & V4L2_DEV_DEBUG_FOP) &&
 	    (vdev->dev_debug & V4L2_DEV_DEBUG_STREAMING))
 		dprintk("%s: read: %zd (%d)\n",
@@ -324,10 +325,11 @@ static ssize_t v4l2_write(struct file *filp, const char __user *buf,
 	struct video_device *vdev = video_devdata(filp);
 	int ret = -ENODEV;
 
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops)
+		return -ENODEV;
 	if (!vdev->fops->write)
 		return -EINVAL;
-	if (video_is_registered(vdev))
-		ret = vdev->fops->write(filp, buf, sz, off);
+	ret = vdev->fops->write(filp, buf, sz, off);
 	if ((vdev->dev_debug & V4L2_DEV_DEBUG_FOP) &&
 	    (vdev->dev_debug & V4L2_DEV_DEBUG_STREAMING))
 		dprintk("%s: write: %zd (%d)\n",
@@ -340,10 +342,11 @@ static __poll_t v4l2_poll(struct file *filp, struct poll_table_struct *poll)
 	struct video_device *vdev = video_devdata(filp);
 	__poll_t res = EPOLLERR | EPOLLHUP;
 
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops)
+		return res;
 	if (!vdev->fops->poll)
 		return DEFAULT_POLLMASK;
-	if (video_is_registered(vdev))
-		res = vdev->fops->poll(filp, poll);
+	res = vdev->fops->poll(filp, poll);
 	if (vdev->dev_debug & V4L2_DEV_DEBUG_POLL)
 		dprintk("%s: poll: %08x\n",
 			video_device_node_name(vdev), res);
@@ -355,10 +358,12 @@ static long v4l2_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 	struct video_device *vdev = video_devdata(filp);
 	int ret = -ENODEV;
 
-	if (vdev->fops->unlocked_ioctl) {
-		if (video_is_registered(vdev))
-			ret = vdev->fops->unlocked_ioctl(filp, cmd, arg);
-	} else
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops)
+		return -ENODEV;
+
+	if (vdev->fops->unlocked_ioctl)
+		ret = vdev->fops->unlocked_ioctl(filp, cmd, arg);
+	else
 		ret = -ENOTTY;
 
 	return ret;
@@ -374,10 +379,10 @@ static unsigned long v4l2_get_unmapped_area(struct file *filp,
 	struct video_device *vdev = video_devdata(filp);
 	int ret;
 
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops)
+		return -ENODEV;
 	if (!vdev->fops->get_unmapped_area)
 		return -ENOSYS;
-	if (!video_is_registered(vdev))
-		return -ENODEV;
 	ret = vdev->fops->get_unmapped_area(filp, addr, len, pgoff, flags);
 	if (vdev->dev_debug & V4L2_DEV_DEBUG_FOP)
 		dprintk("%s: get_unmapped_area (%d)\n",
@@ -391,10 +396,11 @@ static int v4l2_mmap(struct file *filp, struct vm_area_struct *vm)
 	struct video_device *vdev = video_devdata(filp);
 	int ret = -ENODEV;
 
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops)
+		return -ENODEV;
 	if (!vdev->fops->mmap)
 		return -ENODEV;
-	if (video_is_registered(vdev))
-		ret = vdev->fops->mmap(filp, vm);
+	ret = vdev->fops->mmap(filp, vm);
 	if (vdev->dev_debug & V4L2_DEV_DEBUG_FOP)
 		dprintk("%s: mmap (%d)\n",
 			video_device_node_name(vdev), ret);
@@ -411,19 +417,17 @@ static int v4l2_open(struct inode *inode, struct file *filp)
 	mutex_lock(&videodev_lock);
 	vdev = video_devdata(filp);
 	/* return ENODEV if the video device has already been removed. */
-	if (vdev == NULL || !video_is_registered(vdev)) {
+	if (!vdev || !video_is_registered(vdev) || !vdev->fops) {
 		mutex_unlock(&videodev_lock);
 		return -ENODEV;
 	}
 	/* and increase the device refcount */
 	video_get(vdev);
 	mutex_unlock(&videodev_lock);
-	if (vdev->fops->open) {
-		if (video_is_registered(vdev))
-			ret = vdev->fops->open(filp);
-		else
-			ret = -ENODEV;
-	}
+	if (!video_is_registered(vdev) || !vdev->fops)
+		ret = -ENODEV;
+	else if (vdev->fops->open)
+		ret = vdev->fops->open(filp);
 
 	if (vdev->dev_debug & V4L2_DEV_DEBUG_FOP)
 		dprintk("%s: open (%d)\n",
@@ -440,13 +444,16 @@ static int v4l2_release(struct inode *inode, struct file *filp)
 	struct video_device *vdev = video_devdata(filp);
 	int ret = 0;
 
+	if (!vdev)
+		return -ENODEV;
+
 	/*
 	 * We need to serialize the release() with queueing new requests.
 	 * The release() may trigger the cancellation of a streaming
 	 * operation, and that should not be mixed with queueing a new
 	 * request at the same time.
 	 */
-	if (vdev->fops->release) {
+	if (vdev->fops && vdev->fops->release) {
 		if (v4l2_device_supports_requests(vdev->v4l2_dev)) {
 			mutex_lock(&vdev->v4l2_dev->mdev->req_queue_mutex);
 			ret = vdev->fops->release(filp);

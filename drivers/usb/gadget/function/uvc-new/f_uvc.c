@@ -427,19 +427,36 @@ static ssize_t function_name_show(struct device *dev,
 
 static DEVICE_ATTR_RO(function_name);
 
+static void
+uvc_video_device_release(struct video_device *vdev)
+{
+	struct uvc_device *uvc = container_of(vdev, struct uvc_device, vdev);
+
+	complete(&uvc->vdev_released);
+}
+
 static int
 uvc_register_video(struct uvc_device *uvc)
 {
 	struct usb_composite_dev *cdev = uvc->func.config->cdev;
 	int ret;
 
-	/* TODO reference counting. */
+	if (!completion_done(&uvc->vdev_released)) {
+		if (!wait_for_completion_timeout(&uvc->vdev_released,
+						 msecs_to_jiffies(1000))) {
+			uvcg_warn(&uvc->func,
+				  "previous vdev still in use; refusing rebind\n");
+			return -EBUSY;
+		}
+	}
+
+	reinit_completion(&uvc->vdev_released);
 	memset(&uvc->vdev, 0, sizeof(uvc->vdev));
 	uvc->vdev.v4l2_dev = &uvc->v4l2_dev;
 	uvc->vdev.v4l2_dev->dev = &cdev->gadget->dev;
 	uvc->vdev.fops = &uvc_v4l2_fops;
 	uvc->vdev.ioctl_ops = &uvc_v4l2_ioctl_ops;
-	uvc->vdev.release = video_device_release_empty;
+	uvc->vdev.release = uvc_video_device_release;
 	uvc->vdev.vfl_dir = VFL_DIR_TX;
 	uvc->vdev.lock = &uvc->video.mutex;
 	uvc->vdev.device_caps = V4L2_CAP_VIDEO_OUTPUT | V4L2_CAP_STREAMING;
@@ -448,8 +465,11 @@ uvc_register_video(struct uvc_device *uvc)
 	video_set_drvdata(&uvc->vdev, uvc);
 
 	ret = video_register_device(&uvc->vdev, VFL_TYPE_GRABBER, -1);
-	if (ret < 0)
+	if (ret < 0) {
+		if (!completion_done(&uvc->vdev_released))
+			complete(&uvc->vdev_released);
 		return ret;
+	}
 
 	ret = device_create_file(&uvc->vdev.dev, &dev_attr_function_name);
 	if (ret < 0) {
@@ -913,6 +933,18 @@ static struct usb_function_instance *uvc_alloc_inst(void)
 	return &opts->func_inst;
 }
 
+static void usb_uvc_free_work_func(struct work_struct *w)
+{
+	struct uvc_device *uvc =
+		container_of(w, struct uvc_device, free_work.work);
+
+	if (!atomic_read(&uvc->open_count) &&
+	    completion_done(&uvc->vdev_released))
+		kfree(uvc);
+	else
+		schedule_delayed_work(&uvc->free_work, msecs_to_jiffies(2000));
+}
+
 static void uvc_free(struct usb_function *f)
 {
 	struct uvc_device *uvc = to_uvc(f);
@@ -921,7 +953,7 @@ static void uvc_free(struct usb_function *f)
 	if (!opts->header)
 		config_item_put(&uvc->header->item);
 	--opts->refcnt;
-	kfree(uvc);
+	schedule_delayed_work(&uvc->free_work, msecs_to_jiffies(500));
 }
 
 static void uvc_function_unbind(struct usb_configuration *c,
@@ -984,6 +1016,10 @@ static struct usb_function *uvc_alloc(struct usb_function_instance *fi)
 		return ERR_PTR(-ENOMEM);
 
 	mutex_init(&uvc->video.mutex);
+	atomic_set(&uvc->open_count, 0);
+	INIT_DELAYED_WORK(&uvc->free_work, usb_uvc_free_work_func);
+	init_completion(&uvc->vdev_released);
+	complete(&uvc->vdev_released);
 	uvc->state = UVC_STATE_DISCONNECTED;
 	init_waitqueue_head(&uvc->func_connected_queue);
 	opts = fi_to_f_uvc_opts(fi);

@@ -1,9 +1,9 @@
-name: Build Tundra Kernel (BakaSU + SUSFS + NH v2)
+name: Build Tundra Kernel (BakaSU + SUSFS + NH v3 UVC)
 
 on:
   push:
     branches:
-      - lineage-24.0-bakasu-nh-v2
+      - lineage-24.0-bakasu-nh-v3
   workflow_dispatch:
 
 concurrency:
@@ -41,15 +41,15 @@ jobs:
       - name: Upload flashable zip artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tundra-los24-bakasu-nh-v2-zip
-          path: out/tundra-los24-bakasu-nh-v2-*.zip
+          name: tundra-los24-bakasu-nh-v3-zip
+          path: out/tundra-los24-bakasu-nh-v3-*.zip
           if-no-files-found: error
 
       - name: Upload diagnostic bundle
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: tundra-los24-bakasu-nh-v2-diagnostics
+          name: tundra-los24-bakasu-nh-v3-diagnostics
           include-hidden-files: true
           path: |
             out/.config

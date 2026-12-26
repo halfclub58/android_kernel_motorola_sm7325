@@ -249,6 +249,7 @@ for req in \
   'CONFIG_USB_NET_AQC111=y' \
   'CONFIG_USB_NET_CDC_MBIM=y' \
   'CONFIG_USB_MON=y' \
+  'CONFIG_VIDEOBUF2_DMA_SG=y' \
   'CONFIG_EXTRA_FIRMWARE=""'
 do
   if ! grep -qxF "$req" "$OUT_DIR/.config"; then
@@ -437,7 +438,7 @@ done
 
 BUILD_TS="$(date +%Y%m%d-%H%M)"
 SHORT_SHA="$(git rev-parse --short=8 HEAD)"
-ZIP_NAME="tundra-los24-bakasu-nh-v2-${BUILD_TS}-${SHORT_SHA}.zip"
+ZIP_NAME="tundra-los24-bakasu-nh-v3-${BUILD_TS}-${SHORT_SHA}.zip"
 ZIP_PATH="$OUT_DIR/$ZIP_NAME"
 
 (

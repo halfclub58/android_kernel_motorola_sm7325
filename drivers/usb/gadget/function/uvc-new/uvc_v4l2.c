@@ -11,7 +11,7 @@
 #include <linux/kernel.h>
 #include <linux/list.h>
 #include <linux/usb/g_uvc-new.h>
-#include <linux/usb/uvc.h>
+#include "uvc_fmts.h"
 #include <linux/videodev2.h>
 #include <linux/vmalloc.h>
 #include <linux/wait.h>
@@ -333,8 +333,32 @@ uvc_v4l2_enum_frameintervals(struct file *file, void *fh,
 	/* TODO: handle V4L2_FRMIVAL_TYPE_STEPWISE */
 	fival->type = V4L2_FRMIVAL_TYPE_DISCRETE;
 	fival->discrete.denominator = 10000000;
-	v4l2_simplify_fraction(&fival->discrete.numerator,
-		&fival->discrete.denominator, 8, 333);
+	{
+		u32 an[8], x = fival->discrete.numerator;
+		u32 y = fival->discrete.denominator, r;
+		unsigned int i, n;
+
+		for (n = 0; n < ARRAY_SIZE(an) && y != 0; ++n) {
+			an[n] = x / y;
+			if (an[n] >= 333) {
+				if (n < 2)
+					n++;
+				break;
+			}
+			r = x - an[n] * y;
+			x = y;
+			y = r;
+		}
+		x = 0;
+		y = 1;
+		for (i = n; i > 0; --i) {
+			r = y;
+			y = an[i - 1] * y + x;
+			x = r;
+		}
+		fival->discrete.numerator = y;
+		fival->discrete.denominator = x;
+	}
 
 	return 0;
 }

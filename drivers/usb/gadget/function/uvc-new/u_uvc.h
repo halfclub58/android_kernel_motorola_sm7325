@@ -27,9 +27,6 @@ struct f_uvc_opts {
 
 	unsigned int					control_interface;
 	unsigned int					streaming_interface;
-	char						function_name[32];
-
-	bool						enable_interrupt_ep;
 
 	/*
 	 * Control descriptors array pointers for full-/high-speed and
@@ -54,6 +51,8 @@ struct f_uvc_opts {
 	struct uvc_camera_terminal_descriptor		uvc_camera_terminal;
 	struct uvc_processing_unit_descriptor		uvc_processing;
 	struct uvc_output_terminal_descriptor		uvc_output_terminal;
+	/* Reserved to match stock u_uvc.h layout for g_webcam.ko. */
+	struct uvc_color_matching_descriptor		uvc_color_matching;
 
 	/*
 	 * Control descriptors pointers arrays for full-/high-speed and
@@ -83,6 +82,10 @@ struct f_uvc_opts {
 	 */
 	struct mutex			lock;
 	int				refcnt;
+
+	/* uvc-new fields appended here to preserve stock f_uvc_opts offsets */
+	char				function_name[32];
+	bool				enable_interrupt_ep;
 
 	/*
 	 * Only for legacy gadget. Shall be NULL for configfs-composed gadgets,

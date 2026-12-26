@@ -244,7 +244,7 @@ do
     exit 1
   fi
 done
-for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_QCA_CLD_WLAN=m; do
+for forbid in CONFIG_KSU_MANUAL_HOOK=y CONFIG_KSU_TRACEPOINT_HOOK=y CONFIG_QCA_CLD_WLAN=m CONFIG_MAC80211_MESH=y; do
   if grep -qxF "$forbid" "$OUT_DIR/.config"; then
     echo "ERROR: Forbidden config enabled: $forbid"
     exit 1

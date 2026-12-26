@@ -10415,9 +10415,16 @@ static int hdd_wext_giwfreq(struct net_device *dev,
 	return 0;
 }
 
+static int hdd_wext_giwfreq_wrap(struct net_device *dev,
+				 struct iw_request_info *info,
+				 union iwreq_data *wrqu, char *extra)
+{
+	return hdd_wext_giwfreq(dev, info, &wrqu->freq, extra);
+}
+
 /* Aircrack-ng reads SIOCGIWFREQ instead of the nl80211 chandef. */
 static const iw_handler we_standard[] = {
-	[IW_IOCTL_IDX(SIOCGIWFREQ)] = (iw_handler)hdd_wext_giwfreq,
+	[IW_IOCTL_IDX(SIOCGIWFREQ)] = hdd_wext_giwfreq_wrap,
 };
 
 const struct iw_handler_def we_handler_def = {

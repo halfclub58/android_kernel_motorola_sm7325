@@ -1,6 +1,9 @@
 #!/system/bin/sh
-# tundra-nh-v2 companion userspace fixes (idempotent, safe to re-run)
-# Run as root on Android: su -c 'sh /data/local/tmp/apply-nh-fixes.sh'
+# tundra (LineageOS 24.0 / bakasu-nh-v3) — Unified NetHunter Userspace Fixes
+# Replaces the separate apply-nh-fixes.sh + PC-side run.bat launcher.
+# Run once directly on-device inside NetHunter terminal or Android root shell:
+#   su -c 'sh /path/to/nh-fix.sh'
+# Safe to re-run (idempotent). Does NOT touch webcam_module or /vendor.
 
 set -u
 
@@ -11,44 +14,57 @@ LIB_DIR="$CHROOT/usr/local/lib"
 LDCONF="$CHROOT/etc/ld.so.conf.d/00-local-libusb.conf"
 MKUSBMON="$CHROOT/usr/local/sbin/mkusbmon"
 
-log() { printf '[nh-fixes] %s\n' "$*"; }
-warn() { printf '[nh-fixes] WARN: %s\n' "$*"; }
+log()  { printf '[nh-fix] %s\n' "$*"; }
+warn() { printf '[nh-fix] WARN: %s\n' "$*"; }
 
+# Ensure running as root (works from Termux, NetHunter terminal, or adb shell)
 if [ "$(id -u)" -ne 0 ]; then
-  echo "ERROR: Must be run as root (su -c 'sh $0')."
+  echo "[nh-fix] ERROR: Must be run as root: su -c 'sh $0'"
   exit 1
 fi
 
+echo "============================================"
+echo " tundra LOS 24.0 NetHunter Fixes (nh-fix.sh)"
+echo "============================================"
 mkdir -p "$BACKUP_DIR" "$SERVICE_DIR"
 
-echo "=== 1. Plain lsusb / libusb (--disable-udev) fix ==="
-if [ ! -d "$CHROOT" ]; then
-  warn "Kali chroot not found at $CHROOT; skipping chroot libusb & mkusbmon steps."
+HAS_CHROOT=0
+if [ -d "$CHROOT" ]; then
+  HAS_CHROOT=1
 else
+  warn "Kali chroot not found at $CHROOT; chroot-only steps will be skipped."
+fi
+
+restore_libusb_conf() {
+  mkdir -p "$CHROOT/etc/ld.so.conf.d"
+  if [ -f "$BACKUP_DIR/00-local-libusb.conf" ]; then
+    cp -a "$BACKUP_DIR/00-local-libusb.conf" "$LDCONF"
+  elif [ ! -f "$LDCONF" ] || ! grep -qx '/usr/local/lib' "$LDCONF" 2>/dev/null; then
+    printf '/usr/local/lib\n' > "$LDCONF"
+  fi
+}
+
+echo ""
+echo "[1/3] Plain lsusb / libusb (--disable-udev) backup & auto-restore"
+if [ "$HAS_CHROOT" -eq 1 ]; then
   if [ -e "$LIB_DIR/libusb-1.0.so.0" ]; then
-    log "PASS: Found $LIB_DIR/libusb-1.0.so.0 in chroot; backing up to $BACKUP_DIR"
+    log "Found $LIB_DIR/libusb-1.0.so.0 — backing up to $BACKUP_DIR"
     cp -a "$LIB_DIR"/libusb-1.0* "$BACKUP_DIR/" 2>/dev/null || warn "Could not copy all libusb-1.0* files to $BACKUP_DIR"
-    mkdir -p "$CHROOT/etc/ld.so.conf.d"
-    if [ ! -f "$LDCONF" ] || ! grep -qx '/usr/local/lib' "$LDCONF" 2>/dev/null; then
-      printf '/usr/local/lib\n' > "$LDCONF"
-    fi
+    restore_libusb_conf
     cp -a "$LDCONF" "$BACKUP_DIR/00-local-libusb.conf"
     chroot "$CHROOT" /sbin/ldconfig 2>/dev/null || warn "ldconfig returned non-zero"
+    log "PASS: Backed up --disable-udev libusb and refreshed ldconfig"
   elif [ -e "$BACKUP_DIR/libusb-1.0.so.0" ]; then
     log "Restoring libusb-1.0* from $BACKUP_DIR into $LIB_DIR"
-    mkdir -p "$LIB_DIR" "$CHROOT/etc/ld.so.conf.d"
+    mkdir -p "$LIB_DIR"
     cp -a "$BACKUP_DIR"/libusb-1.0* "$LIB_DIR/"
-    if [ -f "$BACKUP_DIR/00-local-libusb.conf" ]; then
-      cp -a "$BACKUP_DIR/00-local-libusb.conf" "$LDCONF"
-    else
-      printf '/usr/local/lib\n' > "$LDCONF"
-    fi
+    restore_libusb_conf
     chroot "$CHROOT" /sbin/ldconfig 2>/dev/null || warn "ldconfig returned non-zero"
     log "PASS: Restored --disable-udev libusb into chroot"
   else
     warn "No --disable-udev libusb-1.0.so.0 found in chroot or $BACKUP_DIR."
     cat <<'BUILD_HINT'
-  To fix plain `lsusb` inside Kali (one-time build, never touches /usr/lib/aarch64-linux-gnu/):
+  To fix plain `lsusb` inside Kali (one-time build, leaves /usr/lib/aarch64-linux-gnu/ untouched):
     su -c 'chroot /data/local/nhsystem/kali-arm64 /usr/bin/env -i HOME=/root TERM=xterm-256color PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin sh -c "
       apt-get update && apt-get install -y build-essential pkg-config curl xz-utils &&
       cd /tmp && rm -rf libusb-1.0.30* &&
@@ -59,12 +75,11 @@ else
       echo /usr/local/lib > /etc/ld.so.conf.d/00-local-libusb.conf &&
       ldconfig && cd / && rm -rf /tmp/libusb-1.0.30*
     "'
-  Then re-run this script to back it up to /data/adb/nh-extras/ and enable auto-restore.
+  Then re-run nh-fix.sh to back it up to /data/adb/nh-extras/ and enable auto-restore.
 BUILD_HINT
   fi
 fi
 
-# Always install boot-time auto-restore script
 cat > "$SERVICE_DIR/98-restore-kali-libusb.sh" <<'EOF_LIBUSB'
 #!/system/bin/sh
 # Auto-restore --disable-udev libusb into Kali chroot after boot / chroot reinstall
@@ -73,7 +88,6 @@ BACKUP_DIR="/data/adb/nh-extras"
 LIB_DIR="$CHROOT/usr/local/lib"
 LDCONF="$CHROOT/etc/ld.so.conf.d/00-local-libusb.conf"
 
-# Wait up to 60s for /data decryption and boot completion
 i=0
 while [ "$i" -lt 60 ]; do
   [ "$(getprop sys.boot_completed)" = "1" ] && [ -d "$BACKUP_DIR" ] && [ -d "$CHROOT" ] && break
@@ -96,7 +110,8 @@ EOF_LIBUSB
 chmod 755 "$SERVICE_DIR/98-restore-kali-libusb.sh"
 log "PASS: Installed $SERVICE_DIR/98-restore-kali-libusb.sh (755)"
 
-echo "=== 2. NetHunter binderfs / app-crash guard ==="
+echo ""
+echo "[2/3] NetHunter binderfs --make-rprivate guard"
 cat > "$SERVICE_DIR/99-fix-nh-binderfs.sh" <<'EOF_BINDER'
 #!/system/bin/sh
 # Idempotently ensure bootkali_init mounts binderfs with --make-rprivate
@@ -104,7 +119,6 @@ LOG="/data/local/tmp/nh-binderfs-fix.log"
 
 log_b() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG"; }
 
-# Wait up to 60s after boot for /data unlock and NetHunter files
 if [ "${NH_FIX_NOW:-0}" != "1" ]; then
   i=0
   while [ "$i" -lt 60 ]; do
@@ -132,14 +146,12 @@ for f in \
     log_b "OK: $f already uses --make-rprivate"
     continue
   fi
-  # Skip read-only /system paths directly; KSU/Magisk module overlay handles those
   case "$f" in
     /system/*)
       log_b "SKIP: $f is on /system (read-only); overlay via module if needed"
       continue
       ;;
   esac
-  # Only patch lines that clearly match a standard binderfs mount command
   if grep -qE '^[[:space:]]*mount[[:space:]]+-t[[:space:]]+binder[[:space:]].*binderfs' "$f"; then
     tmp="${f}.nh_tmp.$$"
     if awk '
@@ -173,10 +185,13 @@ EOF_BINDER
 chmod 755 "$SERVICE_DIR/99-fix-nh-binderfs.sh"
 log "PASS: Installed $SERVICE_DIR/99-fix-nh-binderfs.sh (755)"
 NH_FIX_NOW=1 sh "$SERVICE_DIR/99-fix-nh-binderfs.sh"
-[ -f /data/local/tmp/nh-binderfs-fix.log ] && tail -n 10 /data/local/tmp/nh-binderfs-fix.log
+if [ -f /data/local/tmp/nh-binderfs-fix.log ]; then
+  tail -n 10 /data/local/tmp/nh-binderfs-fix.log
+fi
 
-echo "=== 3. Optional /dev/usbmon* helper (mkusbmon) ==="
-if [ -d "$CHROOT" ]; then
+echo ""
+echo "[3/3] Optional /dev/usbmon* helper (mkusbmon)"
+if [ "$HAS_CHROOT" -eq 1 ]; then
   mkdir -p "$CHROOT/usr/local/sbin"
   cat > "$MKUSBMON" <<'EOF_USBMON'
 #!/bin/sh
@@ -200,7 +215,10 @@ EOF_USBMON
   chmod 755 "$MKUSBMON"
   log "PASS: Installed $MKUSBMON (755)"
 else
-  warn "Kali chroot not found; skipped mkusbmon install."
+  warn "Skipped mkusbmon install (no Kali chroot)."
 fi
 
-echo "=== COMPLETE ==="
+echo ""
+echo "============================================"
+echo " COMPLETE — Review any WARN lines above."
+echo "============================================"
